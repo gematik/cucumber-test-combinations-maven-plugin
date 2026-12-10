@@ -23,6 +23,8 @@ package de.gematik.combine.model;
 import static de.gematik.combine.util.NonNullableMap.nonNullableMap;
 import static java.util.Objects.nonNull;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import de.gematik.combine.CombineMojo;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -57,6 +59,10 @@ public class CombineItem implements Comparable<CombineItem> {
   @EqualsAndHashCode.Exclude private String checkExpression;
 
   @EqualsAndHashCode.Exclude private String checkExpressionId;
+
+  @JsonInclude(Include.NON_NULL)
+  @EqualsAndHashCode.Exclude
+  private ItemRole role;
 
   public String toString() {
     return value;

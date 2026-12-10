@@ -20,6 +20,8 @@
 
 package de.gematik.prepare;
 
+import static de.gematik.combine.model.ItemRole.CANDIDATE;
+import static de.gematik.combine.model.ItemRole.PARTNER;
 import static de.gematik.prepare.pooling.GroupMatchStrategyType.WILDCARD;
 import static de.gematik.utils.Utils.getItemsToCombine;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -29,6 +31,7 @@ import static java.util.Objects.requireNonNull;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
@@ -58,6 +61,10 @@ class PrepareItemsMojoTest extends AbstractPrepareTest {
   public static final String ONLY_VALUE_JSON = "src/test/resources/input/inputOnlyValue.json";
   public static final String URL_VALUE_JSON = "src/test/resources/input/inputValueAndUrl.json";
   public static final String POOL_TEST = "src/test/resources/input/poolTest.json";
+  
+  private static final String CANDIDATE_GROUP = "A";
+  private static final String PARTNER_GROUP = "C";
+  private static final String TESTDRIVER_WITH_SAME_GROUP = "B";
 
   @Test
   @SneakyThrows
@@ -219,7 +226,6 @@ class PrepareItemsMojoTest extends AbstractPrepareTest {
     mojo.execute();
     // assert
     String jsonString = FileUtils.readFileToString(mojo.getUsedGroupsFile(), UTF_8);
-    System.out.println(jsonString);
     List<String> usedItems = JsonPath.read(jsonString, "$.usedItems");
     List<PoolGroup> poolGroups = JsonPath.read(jsonString, "$.poolGroups");
     Map<String, List<String>> usedGroups = JsonPath.read(jsonString, "$.usedGroups");
@@ -228,6 +234,95 @@ class PrepareItemsMojoTest extends AbstractPrepareTest {
         () -> assertThat(poolGroups).as("2").hasSize(2),
         () -> assertThat(usedGroups).containsKey("C"),
         () -> assertThat(usedGroups.keySet()).hasSize(2));
+  }
+
+  @Test
+  @SneakyThrows
+  void shouldWriteCandidateAndPartnerItemsToUsedGroupsFile() {
+    // arrange
+    configureCandidatePartnerModeWithPoolTestItems(CANDIDATE_GROUP, PARTNER_GROUP);
+    // act
+    mojo.execute();
+    // assert
+    String usedGroupsJson = FileUtils.readFileToString(mojo.getUsedGroupsFile(), UTF_8);
+    List<String> itemsOfCandidateGroup =
+        JsonPath.read(usedGroupsJson, "$.candidateGroups." + CANDIDATE_GROUP);
+    List<String> itemsOfPartnerGroup =
+        JsonPath.read(usedGroupsJson, "$.partnerGroups." + PARTNER_GROUP);
+    assertThat(itemsOfCandidateGroup).containsExactlyInAnyOrder("API-1", "API-2");
+    assertThat(itemsOfPartnerGroup).containsExactly("API-3");
+  }
+
+  @Test
+  @SneakyThrows
+  void shouldAssignCandidateAndPartnerRoleToGeneratedItems() {
+    // arrange
+    configureCandidatePartnerModeWithPoolTestItems(CANDIDATE_GROUP, PARTNER_GROUP);
+    File generatedItemsFile =
+        new File(mojo.getGeneratedCombineItemsDir(), new File(POOL_TEST).getName());
+    // act
+    mojo.execute();
+    // assert
+    List<CombineItem> generatedItems = getItemsToCombine(generatedItemsFile, mojo);
+    assertThat(generatedItems)
+        .extracting(CombineItem::getValue, CombineItem::getRole)
+        .containsExactlyInAnyOrder(
+            tuple("API-1", CANDIDATE), tuple("API-2", CANDIDATE), tuple("API-3", PARTNER));
+  }
+
+  @Test
+  void shouldThrowIfOnlyCandidatesAreGiven() {
+    // arrange
+    configureCandidatePartnerModeWithPoolTestItems(CANDIDATE_GROUP, null);
+    // act & assert
+    assertThatThrownBy(() -> mojo.execute())
+        .isInstanceOf(MojoExecutionException.class)
+        .hasMessageContaining("needs both");
+  }
+
+  @Test
+  void shouldThrowIfPoolGroupStringIsCombinedWithCandidatePartnerMode() {
+    // arrange
+    configureCandidatePartnerModeWithPoolTestItems(CANDIDATE_GROUP, PARTNER_GROUP);
+    mojo.setPoolGroupString("B");
+    // act & assert
+    assertThatThrownBy(() -> mojo.execute())
+        .isInstanceOf(MojoExecutionException.class)
+        .hasMessageContaining("'poolGroupString'/'poolGroups' must not be used");
+  }
+
+  @Test
+  void shouldThrowIfPoolSizeIsCombinedWithCandidatePartnerMode() {
+    // arrange
+    configureCandidatePartnerModeWithPoolTestItems(CANDIDATE_GROUP, PARTNER_GROUP);
+    mojo.setPoolSize(2);
+    // act & assert
+    assertThatThrownBy(() -> mojo.execute())
+        .isInstanceOf(MojoExecutionException.class)
+        .hasMessageContaining("'poolSize' must not be used");
+  }
+
+  @Test
+  void shouldThrowIfItemIsCandidateAndPartner() {
+    // arrange
+    configureCandidatePartnerModeWithPoolTestItems(
+        CANDIDATE_GROUP, TESTDRIVER_WITH_SAME_GROUP);
+    // act & assert
+    assertThatThrownBy(() -> mojo.execute())
+        .isInstanceOf(MojoExecutionException.class)
+        .hasMessageContaining("must not be candidate and partner")
+        .hasMessageContaining("API-2");
+  }
+
+  private void configureCandidatePartnerModeWithPoolTestItems(
+      String candidateGroupString, String partnerGroupString) {
+    mojo.setCombineItemsFile(POOL_TEST);
+    mojo.setDefaultMatchStrategy(WILDCARD);
+    mojo.setPropertyExpressions(List.of());
+    mojo.setTagExpressions(List.of());
+    mojo.setExcludedGroups(List.of("excluded"));
+    mojo.setCandidateGroupString(candidateGroupString);
+    mojo.setPartnerGroupString(partnerGroupString);
   }
 
   @Test

@@ -25,12 +25,14 @@ import static de.gematik.combine.CombineMojo.appendError;
 import static de.gematik.combine.CombineMojo.getPluginLog;
 import static de.gematik.combine.FilterTagMapper.filterToTag;
 import static de.gematik.combine.FilterTagMapper.getTagName;
+import static de.gematik.combine.execution.CandidatePartnerTableGenerator.isCandidatePartnerMode;
 import static java.lang.String.format;
 import static java.util.UUID.randomUUID;
 
 import de.gematik.combine.CombineConfiguration;
 import de.gematik.combine.filter.project.ProjectCellFilter;
 import de.gematik.combine.filter.project.ProjectRowFilter;
+import de.gematik.combine.filter.table.MaxRowsFilter;
 import de.gematik.combine.filter.table.TableFilter;
 import de.gematik.combine.filter.table.cell.VersionFilter;
 import de.gematik.combine.model.CombineItem;
@@ -56,6 +58,7 @@ public class ExamplesProcessor {
   private static final Location LOCATION = new Location(0, 0);
   private final TagParser tagParser;
   private final TableGenerator tableGenerator;
+  private final CandidatePartnerTableGenerator candidatePartnerTableGenerator;
 
   public void process(
       Examples gherkinExample,
@@ -71,9 +74,15 @@ public class ExamplesProcessor {
     List<String> tagStrings = extractTagStrings(gherkinExample);
 
     ParsedTags parsedTags = tagParser.parseTags(tagStrings, headers);
+    if (isCandidatePartnerMode(combineItems)) {
+      warnIfTagLimitsRows(config, parsedTags, scenarioName);
+    }
     generateTable(gherkinExample, config, combineItems, parsedTags, true);
     boolean tableToSmall = gherkinExample.getTableBody().size() < config.getMinTableSize();
-    if (tableToSmall && !config.isSoftFilterToHardFilter() && parsedTags.containSoftFilter()) {
+    if (tableToSmall
+        && !config.isSoftFilterToHardFilter()
+        && parsedTags.containSoftFilter()
+        && !isCandidatePartnerMode(combineItems)) {
       appendError(
           format(
               "For scenario \"%s\" no table could be generated. Going to retry without SoftFilter",
@@ -82,6 +91,22 @@ public class ExamplesProcessor {
       generateTable(gherkinExample, config, combineItems, parsedTags, false);
     }
     addPluginTagPrefixes(gherkinExample, config);
+  }
+
+  private void warnIfTagLimitsRows(
+      CombineConfiguration config, ParsedTags parsedTags, String scenarioName) {
+    int globalMaxRows = config.getFilterConfiguration().getMaxTableRows();
+    int actualMaxRows = parsedTags.getActualConfig(config.getFilterConfiguration()).getMaxTableRows();
+    long maxRowsTags =
+        parsedTags.getTableFilters().stream().filter(MaxRowsFilter.class::isInstance).count();
+    if (actualMaxRows != globalMaxRows || maxRowsTags > 0) {
+      appendError(
+          format(
+              "Scenario \"%s\" limits the table rows by tag. In candidate/partner mode the limit "
+                  + "applies per candidate and per partner, not to the whole table",
+              scenarioName),
+          WARNING);
+    }
   }
 
   private void generateTable(
@@ -93,7 +118,12 @@ public class ExamplesProcessor {
 
     ConfiguredFilters filters = parsedTags.configureFilters(config, softFilterShouldApply);
 
-    List<List<TableCell>> filteredTable = generateTable(combineItems, filters);
+    List<List<TableCell>> filteredTable;
+    if (isCandidatePartnerMode(combineItems)) {
+      filteredTable = generateCandidatePartnerTable(combineItems, filters);
+    } else {
+      filteredTable = generateTable(combineItems, filters);
+    }
 
     getPluginLog().debug("converting table to gherkin format");
     List<TableRow> gherkinTable =
@@ -105,10 +135,16 @@ public class ExamplesProcessor {
 
   private List<List<TableCell>> generateTable(
       List<CombineItem> combineItems, ConfiguredFilters filters) {
-
     List<List<TableCell>> baseTable = generateBaseTable(combineItems, filters);
 
     return filterTable(baseTable, filters);
+  }
+
+  private List<List<TableCell>> generateCandidatePartnerTable(
+      List<CombineItem> combineItems, ConfiguredFilters filters) {
+    List<List<TableCell>> validRows =
+        filters.combineRowFilters().apply(tableGenerator.generateFullTable(combineItems, filters));
+    return candidatePartnerTableGenerator.selectRows(validRows, combineItems, filters);
   }
 
   private List<List<TableCell>> filterTable(

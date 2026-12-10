@@ -24,12 +24,14 @@ import static de.gematik.combine.CombineMojo.ErrorType.MINIMAL_TABLE;
 import static de.gematik.combine.CombineMojo.ErrorType.PROPERTY;
 import static de.gematik.combine.CombineMojo.ErrorType.SIZE;
 import static de.gematik.combine.CombineMojo.ErrorType.WARNING;
+import static de.gematik.combine.execution.CandidatePartnerTableGenerator.isCandidatePartnerMode;
 import static de.gematik.combine.tags.parser.AllowDoubleLineupTagParser.ALLOW_DOUBLE_LINEUP_TAG;
 import static de.gematik.combine.tags.parser.AllowSelfCombineTagParser.ALLOW_SELF_COMBINE_TAG;
 import static de.gematik.combine.tags.parser.MinimalTableTagParser.MINIMAL_TABLE_TAG;
 import static de.gematik.utils.Utils.getItemsToCombine;
 import static de.gematik.utils.Utils.writeErrors;
 import static java.lang.String.format;
+import static java.util.Objects.isNull;
 import static java.util.Objects.nonNull;
 import static org.apache.commons.io.FileUtils.copyDirectory;
 import static org.apache.commons.io.FileUtils.deleteDirectory;
@@ -195,6 +197,10 @@ public class CombineMojo extends BaseMojo {
         getItemsToCombine(
             new File(config.getCombineItemFile()), this, config.getGeneratedCombineItemsDir());
 
+    if (isCandidatePartnerMode(itemsToCombine)) {
+      checkCandidatePartnerItems(itemsToCombine);
+    }
+
     copyTemplateFiles(config.getTemplateSources(), outDir, fileEnding);
 
     Collection<File> files = allFiles(outDir, fileEnding);
@@ -228,6 +234,39 @@ public class CombineMojo extends BaseMojo {
       throw new MojoExecutionException(
           MINIMAL_TABLE_ERROR_HEADER + String.join("\n\t", minimalTableErrorLog));
     }
+  }
+
+  private static void checkCandidatePartnerItems(List<CombineItem> items)
+      throws MojoExecutionException {
+    List<String> itemsWithoutRole = getItemsWithoutRole(items);
+    //noinspection SizeReplaceableByIsEmpty
+    if (!itemsWithoutRole.isEmpty()) {
+      throw new MojoExecutionException(
+          "Candidate/partner mode: all items need a role (candidate or partner). Items without role: "
+              + itemsWithoutRole);
+    }
+
+    List<String> withoutGroup = getItemsWithoutGroup(items);
+    //noinspection SizeReplaceableByIsEmpty
+    if (!withoutGroup.isEmpty()) {
+      throw new MojoExecutionException(
+          "Candidate/partner mode: all items need at least one group. Items without group: "
+              + withoutGroup);
+    }
+  }
+
+  private static List<String> getItemsWithoutRole(List<CombineItem> items) {
+    return items.stream()
+        .filter(item -> isNull(item.getRole()))
+        .map(CombineItem::getValue)
+        .toList();
+  }
+
+  private static List<String> getItemsWithoutGroup(List<CombineItem> items) {
+    return items.stream()
+        .filter(item -> isNull(item.getGroups()) || item.getGroups().isEmpty())
+        .map(CombineItem::getValue)
+        .toList();
   }
 
   @SneakyThrows

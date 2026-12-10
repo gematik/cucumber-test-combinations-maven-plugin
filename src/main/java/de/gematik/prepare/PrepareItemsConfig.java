@@ -27,7 +27,7 @@ import lombok.Builder;
 import lombok.Data;
 
 @Data
-@Builder
+@Builder(toBuilder = true)
 public class PrepareItemsConfig {
 
   private String combineItemsFile;

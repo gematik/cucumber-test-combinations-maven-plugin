@@ -45,6 +45,13 @@ public class ConfiguredFilters {
         .reduce(x -> x, TableFilter::merge);
   }
 
+  public TableFilter combineRowFilters() {
+    return getTableRowFilters().stream()
+        .map(TableFilter.class::cast)
+        .sorted()
+        .reduce(x -> x, TableFilter::merge);
+  }
+
   public List<String> getColumns() {
     return unmodifiableList(columns);
   }

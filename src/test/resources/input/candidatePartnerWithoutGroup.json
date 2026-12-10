@@ -1,0 +1,4 @@
+[
+  { "value": "Candidate1A", "groups": ["Candidate", "Candidate1"], "role": "CANDIDATE" },
+  { "value": "Partner1A", "groups": [], "role": "PARTNER" }
+]

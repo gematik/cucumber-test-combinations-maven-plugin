@@ -7,7 +7,7 @@
   <!-- tag::maven-coordinates[] -->
   <groupId>de.gematik</groupId>
   <artifactId>cucumber-test-combinations-maven-plugin</artifactId>
-  <version>2.13.2</version>
+  <version>3.0.0</version>
   <!-- end::maven-coordinates[] -->
   <packaging>maven-plugin</packaging>
   <name>CuTest Combinations Maven Plugin</name>

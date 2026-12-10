@@ -117,6 +117,8 @@ If no `poolGroup` named, randomly groups from left items will be selected.)
 * defaultMatchStrategy (If no strategy is named in poolGroup this default will be applied)
 * poolGroupString (overriding `poolGroups`.
 Further explanation <<_poolgroupstring_explained, here>>)
+* candidateGroupString / partnerGroupString (activates the candidate/partner mode.
+Further explanation <<_candidate_partner_mode, here>>)
 
 An example configuration in `pom` could be found <<_configuration_pooling_in_pom_xml,here>>.
 
@@ -224,6 +226,71 @@ This example written in pom.xml:
     ...
   </poolGroups>
   <poolGroupString>WOULD OVERRIDE THE WHOLE POOL-GROUP SECTION</poolGroupString>
+</configuration>
+----
+
+==== Candidate partner mode
+
+This mode is meant for interoperability and regression tests.
+A list of instances (candidates) will be tested against fixed reference instances (partners) instead of against each other.
+There can be one or several partners. Each candidate is tested against every partner.
+
+It will be activated by setting `candidateGroupString` and `partnerGroupString`.
+Both use the same syntax as <<_poolgroupstring_explained, poolGroupString>>.
+
+[source,shell]
+----
+# one partner
+mvn verify -DcandidateGroupString="x|y|z" -DpartnerGroupString="a"
+# several partners
+mvn verify -DcandidateGroupString="x|y|z" -DpartnerGroupString="a|b"
+----
+
+The build will break if only one of both parameters is set, if `poolGroupString`, `poolGroups` or `poolSize` is set as well or if an item is selected as candidate and as partner.
+`excludedGroups` and `defaultMatchStrategy` work as usual.
+
+During `prepare-items` every selected item gets the role `CANDIDATE` or `PARTNER` in the generated combine items file.
+The `usedGroups.json` additionally contains `candidateGroups` and `partnerGroups`.
+This information will also be set in java runtime environment and can be accessed via `cutest.plugin.groups.candidates` and `cutest.plugin.groups.partners`.
+
+During `prepare-combine` the items are grouped by their set of `groups`.
+Every item needs at least one group.
+
+The table of a scenario is built in two steps:
+
+. Like in the normal mode, the cartesian product of all columns is built and filtered by the cell and row filters.
+The same warnings for big tables apply.
+. Out of these valid rows the plugin selects rows for each candidate group combination.
+For each candidate it tries the following steps and stops at the first one that finds a row:
+.. Candidate with each partner group combination (with `@AllowDoubleLineup(true)` in both directions)
+.. Candidate with several partners (tables with 3 or more columns)
+.. Candidate alone (tests within one group combination)
+.. Candidate with each other candidate group combination
+.. Candidate with partners and, if still needed, other candidates.
+Rows containing a partner are preferred, then rows with the candidate in the first column.
+
+Each pair of group combinations appears in at most one row (with `@AllowDoubleLineup(true)` once per column order).
+For example, if `c1` is already combined with `c2`, no second row is created for `c2` with `c1`.
+
+Partner group combinations that do not appear in any row afterwards get a row containing only their own items.
+Partners are combined with each other only if no candidate could be placed in the table at all.
+
+Compared to the normal mode, following rules differ:
+
+* `maxTableRows`, `@MaxRows`, `@DistinctColumn` and `@MaxSameColumnProperty` apply per candidate and not to the whole table.
+A warning will be logged if a row limit is set by tag.
+Group combinations whose rows were removed by these filters are treated as unused, so partners can still get a row of their own.
+* `@MinimalTable` and `minimalTable` are ignored, because every candidate is used anyway.
+* SoftFilters are treated like regular filters, because the table size depends on the number of candidates and partners and is not compared with `minTableSize`.
+* If a candidate fits into no row, a warning will be written.
+* With `@Shuffle(true)` the order of items and group combinations is random, otherwise the first matching row of the cartesian product is used.
+
+.Example configuration in pom.xml
+[source,xml]
+----
+<configuration>
+  <candidateGroupString>${candidateGroupString}</candidateGroupString>
+  <partnerGroupString>${partnerGroupString}</partnerGroupString>
 </configuration>
 ----
 

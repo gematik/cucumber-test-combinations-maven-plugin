@@ -70,7 +70,7 @@ public class TableGenerator {
     return generateFullTable(combineItems, filters);
   }
 
-  private List<List<TableCell>> generateFullTable(
+  List<List<TableCell>> generateFullTable(
       List<CombineItem> combineItems, ConfiguredFilters filters) {
     List<String> columns = filters.getColumns();
 

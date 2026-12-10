@@ -1,0 +1,26 @@
+# language: de
+Funktionalität:  candidate partner
+
+  Szenariogrundriss: zwei Homeserver
+    Angenommen "<A>" und "<B>"
+
+    @AllowDoubleLineup(true)
+    @Filter(!A.groups.equals(B.groups))
+    Beispiele:
+      | A | B |
+
+  Szenariogrundriss: ein Homeserver
+    Angenommen "<A>" und "<B>"
+
+    @Filter(A.groups.equals(B.groups))
+    Beispiele:
+      | A | B |
+
+  Szenariogrundriss: soft filter
+    Angenommen "<A>" und "<B>"
+
+    @Filter(!A.groups.equals(B.groups))
+    @SoftFilter(!A.groups.contains("Candidate3"))
+    @SoftFilter(!B.groups.contains("Candidate3"))
+    Beispiele:
+      | A | B |

@@ -20,6 +20,9 @@
 
 package de.gematik.prepare;
 
+import static de.gematik.combine.model.ItemRole.CANDIDATE;
+import static de.gematik.combine.model.ItemRole.PARTNER;
+import static de.gematik.prepare.pooling.strategies.MatchStrategy.MATCHING;
 import static de.gematik.utils.Utils.ensureDirectory;
 import static de.gematik.utils.Utils.getItemAsString;
 import static de.gematik.utils.Utils.writeErrors;
@@ -33,7 +36,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.gematik.BaseMojo;
 import de.gematik.combine.model.CombineItem;
+import de.gematik.combine.model.ItemRole;
 import de.gematik.prepare.pooling.GroupMatchStrategyType;
+import de.gematik.prepare.pooling.GroupMatcher;
 import de.gematik.prepare.pooling.PoolGroup;
 import de.gematik.prepare.pooling.PoolGroupParser;
 import de.gematik.prepare.pooling.Pooler;
@@ -113,6 +118,21 @@ public class PrepareItemsMojo extends BaseMojo {
   @Parameter(property = "poolGroupString")
   String poolGroupString;
 
+  /**
+   * Activates candidate/partner mode together with {@link #partnerGroupString}. Same syntax as
+   * {@link #poolGroupString}. Every selected item gets the role CANDIDATE. Candidates are tested
+   * against partners instead of against each other.
+   */
+  @Parameter(property = "candidateGroupString")
+  String candidateGroupString;
+
+  /**
+   * Activates candidate/partner mode together with {@link #candidateGroupString}. Same syntax as
+   * {@link #poolGroupString}. Every selected item gets the role PARTNER (fixed reference partner).
+   */
+  @Parameter(property = "partnerGroupString")
+  String partnerGroupString;
+
   /** Default matching strategy. If no strategy is named in poolGroup this will be applied */
   @Parameter(property = "defaultMatchStrategy", defaultValue = "WILDCARD")
   @Getter
@@ -137,6 +157,9 @@ public class PrepareItemsMojo extends BaseMojo {
   private List<CombineItem> items;
   private Pooler pooler;
   private PrepareItemsConfig config;
+  private List<PoolGroup> candidatePoolGroups = List.of();
+  private List<PoolGroup> partnerPoolGroups = List.of();
+  private boolean candidatePartnerMode;
 
   public static Log getPluginLog() {
     return instance.getLog();
@@ -151,15 +174,12 @@ public class PrepareItemsMojo extends BaseMojo {
     setInstance(this);
     checkExpressionSetCorrectly();
     getLog().info("Going to preprocess " + getCombineItemsFile());
-    if (StringUtils.isNotBlank(poolGroupString)) {
-      getLog().info("String is used to create poolGroups. Overrides other configuration!");
-      this.poolGroups = new PoolGroupParser().transformStringToGroups(poolGroupString);
+    candidatePartnerMode = isCandidatePartnerMode();
+    if (candidatePartnerMode) {
+      items = poolCandidatesAndPartners();
+    } else {
+      items = poolItems();
     }
-    setDefaultForEmptyStrategyInPoolGroups();
-    config = getCreateItemsConfig();
-    itemsCreator = new ItemsCreator(config);
-    pooler = new Pooler(config);
-    items = pooler.pool();
     writeUsedGroupsToFile(items);
     requesterClient
         .proxy(getProxyHost(), getProxyPort())
@@ -171,16 +191,108 @@ public class PrepareItemsMojo extends BaseMojo {
     run();
   }
 
-  private void setDefaultForEmptyStrategyInPoolGroups() {
-    poolGroups =
-        poolGroups.stream()
-            .map(poolGroup -> {
+  private List<CombineItem> poolItems() throws MojoExecutionException {
+    if (StringUtils.isNotBlank(poolGroupString)) {
+      getLog().info("String is used to create poolGroups. Overrides other configuration!");
+      this.poolGroups = new PoolGroupParser().transformStringToGroups(poolGroupString);
+    }
+    poolGroups = withDefaultStrategy(poolGroups);
+    config = getCreateItemsConfig();
+    itemsCreator = new ItemsCreator(config);
+    pooler = new Pooler(config);
+    return pooler.pool();
+  }
+
+  private boolean isCandidatePartnerMode() throws MojoExecutionException {
+    boolean candidatesSet = StringUtils.isNotBlank(candidateGroupString);
+    boolean partnersSet = StringUtils.isNotBlank(partnerGroupString);
+    if (candidatesSet != partnersSet) {
+      throw new MojoExecutionException(
+          "Candidate/partner mode needs both 'candidateGroupString' and 'partnerGroupString'");
+    }
+    if (!candidatesSet) {
+      return false;
+    }
+    if (StringUtils.isNotBlank(poolGroupString) || (nonNull(poolGroups) && !poolGroups.isEmpty())) {
+      throw new MojoExecutionException(
+          "'poolGroupString'/'poolGroups' must not be used together with "
+              + "'candidateGroupString' and 'partnerGroupString'");
+    }
+    if (poolSize > 0) {
+      throw new MojoExecutionException(
+          "'poolSize' must not be used together with "
+              + "'candidateGroupString' and 'partnerGroupString'");
+    }
+    return true;
+  }
+
+  private List<CombineItem> poolCandidatesAndPartners() throws MojoExecutionException {
+    getLog().info("Candidate/partner mode is active");
+    PoolGroupParser parser = new PoolGroupParser();
+    candidatePoolGroups = withDefaultStrategy(parser.transformStringToGroups(candidateGroupString));
+    partnerPoolGroups = withDefaultStrategy(parser.transformStringToGroups(partnerGroupString));
+    poolGroups = new ArrayList<>(candidatePoolGroups);
+    poolGroups.addAll(partnerPoolGroups);
+    config = getCreateItemsConfig();
+    itemsCreator = new ItemsCreator(config);
+    pooler = new Pooler(config);
+
+    List<CombineItem> candidates =
+        new Pooler(config.toBuilder().poolGroups(candidatePoolGroups).build()).pool();
+    List<CombineItem> partners =
+        new Pooler(config.toBuilder().poolGroups(partnerPoolGroups).build()).pool();
+    checkNoOverlap(candidates, partners);
+
+    candidates.forEach(item -> item.setRole(CANDIDATE));
+    partners.forEach(item -> item.setRole(PARTNER));
+    List<CombineItem> result = new ArrayList<>(candidates);
+    result.addAll(partners);
+    return result;
+  }
+
+  private void checkNoOverlap(List<CombineItem> candidates, List<CombineItem> partners)
+      throws MojoExecutionException {
+    List<String> overlaps =
+        candidates.stream()
+            .filter(partners::contains)
+            .map(
+                item ->
+                    format(
+                        "%s (groups %s) matches candidate pattern(s) %s and partner pattern(s) %s",
+                        getItemAsString(item),
+                        item.getGroups(),
+                        groupsContainingItem(item, candidatePoolGroups),
+                        groupsContainingItem(item, partnerPoolGroups)))
+            .toList();
+    if (!overlaps.isEmpty()) {
+      throw new MojoExecutionException(
+          "Items must not be candidate and partner at the same time ->\n"
+              + join("\n", overlaps));
+    }
+  }
+
+  private static List<String> groupsContainingItem(CombineItem item, List<PoolGroup> groups) {
+    return groups.stream()
+        .filter(
+            group ->
+                new GroupMatcher(group.getGroupPattern(), group.getStrategy())
+                    .order(item)
+                    .equals(MATCHING))
+        .map(PoolGroup::toPoolGroupString)
+        .toList();
+  }
+
+  private List<PoolGroup> withDefaultStrategy(List<PoolGroup> groups) {
+    return groups.stream()
+        .map(
+            poolGroup -> {
               if (poolGroup.getStrategy() == null) {
                 poolGroup.setStrategy(defaultMatchStrategy);
               }
               return poolGroup;
             })
-            .collect(toCollection(ArrayList::new));
+        .collect(toCollection(ArrayList::new));
+
   }
 
   protected void checkExpressionSetCorrectly() throws MojoExecutionException {
@@ -282,26 +394,24 @@ public class PrepareItemsMojo extends BaseMojo {
 
   @SneakyThrows
   private void writeUsedGroupsToFile(List<CombineItem> finalListOfItems) {
-    Map<String, List<String>> usedGroups =
-        finalListOfItems.stream()
-            .map(CombineItem::getGroups)
-            .flatMap(Collection::stream)
-            .distinct()
-            .filter(pooler::matchAny)
-            .collect(
-                Collectors.toMap(
-                    String::toString,
-                    group ->
-                        finalListOfItems.stream()
-                            .filter(item -> item.getGroups().contains(group))
-                            .map(CombineItem::produceValueUrl)
-                            .toList()));
-    List<String> usedItems = finalListOfItems.stream().map(CombineItem::produceValueUrl).toList();
+    Map<String, List<String>> usedGroups = mapUsedGroups(finalListOfItems);
+    List<String> usedItems =
+        finalListOfItems.stream().map(CombineItem::produceValueUrl).toList();
     JSONObject result = new JSONObject();
     result.put("usedGroups", usedGroups);
     result.put("excludedGroups", excludedGroups);
     result.put("poolGroups", poolGroups);
     result.put("usedItems", usedItems);
+    if (candidatePartnerMode) {
+      Map<String, List<String>> candidateGroups =
+          mapUsedGroups(itemsWithRole(finalListOfItems, CANDIDATE));
+      Map<String, List<String>> partnerGroups =
+          mapUsedGroups(itemsWithRole(finalListOfItems, PARTNER));
+      result.put("candidateGroups", candidateGroups);
+      result.put("partnerGroups", partnerGroups);
+      System.setProperty("cutest.plugin.groups.candidates", mapGroupsToString(candidateGroups));
+      System.setProperty("cutest.plugin.groups.partners", mapGroupsToString(partnerGroups));
+    }
     File file = getUsedGroupsFile();
     ensureDirectory(file.getParentFile());
     FileUtils.writeStringToFile(file, result.toString(), UTF_8);
@@ -316,6 +426,26 @@ public class PrepareItemsMojo extends BaseMojo {
 
   public File getUsedGroupsFile() {
     return new File(getGeneratedCombineItemsDir(), USED_GROUPS_FILE_NAME);
+  }
+
+  private Map<String, List<String>> mapUsedGroups(List<CombineItem> itemList) {
+    return itemList.stream()
+        .map(CombineItem::getGroups)
+        .flatMap(Collection::stream)
+        .distinct()
+        .filter(pooler::matchAny)
+        .collect(
+            Collectors.toMap(
+                String::toString,
+                group ->
+                    itemList.stream()
+                        .filter(item -> item.getGroups().contains(group))
+                        .map(CombineItem::produceValueUrl)
+                        .toList()));
+  }
+
+  private static List<CombineItem> itemsWithRole(List<CombineItem> itemList, ItemRole role) {
+    return itemList.stream().filter(item -> item.getRole() == role).toList();
   }
 
   private String mapGroupsToString(Map<String, List<String>> map) {

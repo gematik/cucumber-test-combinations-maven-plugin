@@ -2,6 +2,13 @@
 
 # Release notes
 
+## 3.0.0
+
+### Features
+
+- Candidate/partner mode: new parameters `candidateGroupString` and `partnerGroupString` test a list of
+  instances against fixed reference partners
+
 ## 2.13.2
 
 ### Changes

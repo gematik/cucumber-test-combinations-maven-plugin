@@ -1,0 +1,9 @@
+[
+  { "value": "Candidate1A", "groups": ["Candidate", "Candidate1"], "role": "CANDIDATE" },
+  { "value": "Candidate1B", "groups": ["Candidate", "Candidate1"], "role": "CANDIDATE" },
+  { "value": "Candidate2A", "groups": ["Candidate", "Candidate2"], "role": "CANDIDATE" },
+  { "value": "Candidate3A", "groups": ["Candidate", "Candidate3"], "role": "CANDIDATE" },
+  { "value": "Partner1A", "groups": ["Partner", "Partner1"], "role": "PARTNER" },
+  { "value": "Partner1B", "groups": ["Partner", "Partner1"], "role": "PARTNER" },
+  { "value": "Partner2A", "groups": ["Partner", "Partner2"], "role": "PARTNER" }
+]
